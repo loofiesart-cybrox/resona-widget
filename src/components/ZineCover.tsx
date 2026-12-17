@@ -1,11 +1,13 @@
 import { motion } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
+import type { BackendStatus } from '../api';
 import type { DiscoverCard } from '../types';
 import { formatGameLabel, formatGradeBadge, formatUsd, getOptimizedImageUrl } from '../api';
 
 interface ZineCoverProps {
   previewCards: DiscoverCard[];
   isLoadingPreview: boolean;
+  backendStatus: BackendStatus;
   onTuneIn: () => void;
 }
 
@@ -33,6 +35,7 @@ const FALLBACK_SILHOUETTES = [
 export function ZineCover({
   previewCards,
   isLoadingPreview,
+  backendStatus,
   onTuneIn,
 }: ZineCoverProps) {
   const cards = previewCards.slice(0, 3);
@@ -158,7 +161,14 @@ export function ZineCover({
         <div className="relative flex flex-col gap-3">
           <div className="flex items-center justify-between px-1 font-mono text-[11px] uppercase tracking-widest text-white/45">
             <span>Live Renaiss Preview</span>
-            <span>{cards.length > 0 ? `${cards.length} slabs tuned` : 'Ready to tune'}</span>
+            {backendStatus === 'waking' ? (
+              <span className="inline-flex items-center gap-1.5 text-[#D6A8DE]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#D6A8DE]" />
+                Waking up Resona...
+              </span>
+            ) : (
+              <span>{cards.length > 0 ? `${cards.length} slabs tuned` : 'Ready to tune'}</span>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-3">

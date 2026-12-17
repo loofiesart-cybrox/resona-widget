@@ -13,6 +13,8 @@ import {
   persistTasteState,
   postCollectorEvent,
   preloadCardImages,
+  wakeUpBackend,
+  type BackendStatus,
 } from './api';
 import { MOOD_MAP } from './moods';
 import type {
@@ -84,6 +86,7 @@ export function App() {
   const [coverPreviewCards, setCoverPreviewCards] = useState<DiscoverCard[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingCover, setIsLoadingCover] = useState(true);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking');
   const [apiError, setApiError] = useState<string | null>(null);
 
   const [hasPulled, setHasPulled] = useState(false);
@@ -115,8 +118,38 @@ export function App() {
     });
   }, [likedIds, rejectedIds, excludeIds, activeMood, game, priority, budget, listedOnly]);
 
-  // Silently hydrate collector profile from backend SQLite on startup
+  // Coordinate backend wake-up on startup (handles Render cold starts without request storms)
+  const ensureBackendReady = useCallback((signal?: AbortSignal) => {
+    setBackendStatus('checking');
+    setApiError(null);
+    return wakeUpBackend({
+      signal,
+      onWaking: () => {
+        setBackendStatus('waking');
+      },
+    })
+      .then(() => {
+        setBackendStatus('ready');
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setBackendStatus('error');
+        setIsLoadingCover(false);
+        setApiError(
+          err instanceof Error ? err.message : 'Unable to reach RESŌNA API.',
+        );
+      });
+  }, []);
+
   useEffect(() => {
+    const controller = new AbortController();
+    void ensureBackendReady(controller.signal);
+    return () => controller.abort();
+  }, [ensureBackendReady]);
+
+  // Silently hydrate collector profile from backend SQLite once backend is awake
+  useEffect(() => {
+    if (backendStatus !== 'ready') return;
     const controller = new AbortController();
     fetchCollectorProfile(collectorUidRef.current, controller.signal)
       .then((profile) => {
@@ -144,7 +177,7 @@ export function App() {
         // Local storage remains authoritative if API is temporarily offline
       });
     return () => controller.abort();
-  }, []);
+  }, [backendStatus]);
 
   const syncEvent = useCallback(
     (payload: ProfileEventPayload) => {
@@ -166,8 +199,9 @@ export function App() {
     [game, priority, budget],
   );
 
-  // Fetch initial 3-card preview for Opening Zine Cover
+  // Fetch initial 3-card preview for Opening Zine Cover once backend is awake
   useEffect(() => {
+    if (backendStatus !== 'ready') return;
     const controller = new AbortController();
     setIsLoadingCover(true);
     fetchDiscover(
@@ -185,11 +219,12 @@ export function App() {
         setIsLoadingCover(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [backendStatus]);
 
   // Fetch live discoveries whenever mood/game/priority/budget/feedback changes
   const runDiscover = useCallback(
     async (signal?: AbortSignal) => {
+      if (backendStatus !== 'ready') return;
       setIsLoading(true);
       setApiError(null);
       try {
@@ -219,7 +254,7 @@ export function App() {
         setIsLoading(false);
       }
     },
-    [activeMood, game, priority, budget, listedOnly, likedIds, rejectedIds, excludeIds, usedQuotes],
+    [backendStatus, activeMood, game, priority, budget, listedOnly, likedIds, rejectedIds, excludeIds, usedQuotes],
   );
 
   useEffect(() => {
@@ -350,6 +385,7 @@ export function App() {
             key="zine-cover"
             previewCards={coverPreviewCards}
             isLoadingPreview={isLoadingCover}
+            backendStatus={backendStatus}
             onTuneIn={() => setShowCover(false)}
           />
         ) : (
@@ -464,15 +500,34 @@ export function App() {
               tastePulseSignal={tastePulseSignal}
             />
 
+            {/* Cold-Start Waking Banner */}
+            {backendStatus === 'waking' && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#D6A8DE]/30 bg-[#D6A8DE]/10 px-4 py-3 text-xs text-[#EBD2F0]">
+                <div className="flex items-center gap-2.5">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#D6A8DE]" />
+                  <span>
+                    <strong className="font-semibold">Waking up Resona...</strong>{' '}
+                    Connecting to the taste engine. Cards will appear automatically in a moment.
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* API Status Banner (only shown if API unavailable / unconfigured) */}
-            {apiError && (
+            {apiError && backendStatus !== 'waking' && (
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#FF6B4A]/35 bg-[#FF6B4A]/10 px-4 py-3 text-xs text-[#FFB39F]">
                 <div>
                   <strong className="font-semibold">API Notice:</strong> {apiError}
                 </div>
                 <button
                   type="button"
-                  onClick={() => void runDiscover()}
+                  onClick={() => {
+                    if (backendStatus === 'error') {
+                      void ensureBackendReady();
+                    } else {
+                      void runDiscover();
+                    }
+                  }}
                   className="shrink-0 cursor-pointer rounded-full border border-[#FF6B4A]/40 bg-[#FF6B4A]/15 px-3 py-1 font-mono text-[11px] font-semibold text-[#FFD0C4] transition hover:bg-[#FF6B4A]/25"
                 >
                   Retry
